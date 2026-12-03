@@ -32,7 +32,7 @@ def test_neutral_checker_ignores_harness_and_tool_name(tmp_path, monkeypatch, ha
     assert status == 0
     assert (
         json.loads(output)
-        == "Direct git worktree add is disabled. Use new-feature <feature-name> --no-agent, then work in .worktrees/<feature-name>. Only the human can authorize an override with I insist."
+        == "Direct git worktree add is disabled. Use new-feature <feature-name> --no-agent, then work in .worktrees/<feature-name>."
     )
     assert check(monkeypatch, event, "worktree-remove") == (0, "null\n")
 
