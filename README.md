@@ -286,8 +286,17 @@ cleanup fails, removal stops even with `--force`. Use `--force` only to discard
 uncommitted or unmerged work deliberately, or bypass process protection. Normal
 teardown refuses local files without identical copies in the original checkout,
 except paths designated safe to delete. Checks run before cleanup and immediately
-before removal; configured cleanup commands remain responsible for their own effects. If the
-feature record is missing, teardown skips configured cleanup and can still remove the worktree.
+before removal; configured cleanup commands remain responsible for their own effects.
+
+`new-feature list` also shows linked Git worktrees without a feature record as
+`unmanaged`, whether they live under `.worktrees/` or elsewhere. From the original
+checkout, pass the displayed path to `new-feature teardown`, or use the name if
+it is unique and doesn't match a managed feature. Teardown skips configured
+cleanup for unmanaged worktrees but still checks for dirty or unmerged work,
+unpreserved files, and live processes. The existing `.worktrees/NAME` fallback
+removes the local branch too, unless it is the target branch. Other unmanaged
+worktrees keep their branches. Teardown never removes the primary checkout or
+an unmanaged worktree with its own feature records or nested Git worktrees.
 
 Use `new-feature teardown NAME --dry-run` to preview the absolute worktree path,
 branch, target, cleanup commands, removal actions, and refusal reasons. Preview
@@ -340,6 +349,8 @@ worktrees. It doesn't recreate missing worktrees. Doctor exits nonzero while iss
 stdout. Diagnostics remain on stderr. `schema_version` is `1`; successful reports
 contain `command` (`list` or `doctor`), `ok`, and a `features` array sorted by slug. List's `ok` means
 inspection succeeded; doctor's `ok` means no feature has remaining issues.
+List also has an `unmanaged_worktrees` array sorted by absolute path. Each entry
+has a directory `name`, an absolute `worktree` path, and a `branch` (null if detached).
 Each feature includes `name`, `slug`, `branch`, `target_branch`, absolute `worktree`,
 lifecycle `status`, human `state`, `issues`, `worktree_exists`, `branch_exists`,
 `clean`, `integration`, `config_drift`, `setup_incomplete`, `worktree_error`, and

@@ -53,7 +53,7 @@ from new_feature.navigation import print_feature_completions, print_feature_path
 from new_feature.prune import prune_features
 from new_feature.rule_checker import main as check_rule
 from new_feature.slug import feature_key, slugify
-from new_feature.teardown import teardown
+from new_feature.teardown import teardown, teardown_command
 from new_feature.untracked import copy_local_files, local_paths, validate_local_paths
 from new_feature.worktree_guidance import build_teardown_reminder
 
@@ -115,20 +115,17 @@ def _dispatch(args: argparse.Namespace, root: Path) -> int:
                 ignore_dirty=args.ignore_dirty,
             ),
         )
-    if args.command in {"merge", "teardown"}:
-        preview = args.command == "teardown" and args.dry_run
-        with nullcontext() if preview else feature_operation_lock(root, slugify(args.name)):
-            return (
-                _merge(
-                    root,
-                    args.name,
-                    git_args=tuple(args.git_args),
-                    include_untracked=args.include_untracked,
-                    ignore_dirty=args.ignore_dirty,
-                )
-                if args.command == "merge"
-                else teardown(root, args.name, force=args.force, dry_run=args.dry_run)
+    if args.command == "merge":
+        with feature_operation_lock(root, slugify(args.name)):
+            return _merge(
+                root,
+                args.name,
+                git_args=tuple(args.git_args),
+                include_untracked=args.include_untracked,
+                ignore_dirty=args.ignore_dirty,
             )
+    if args.command == "teardown":
+        return teardown_command(root, args.name, force=args.force, dry_run=args.dry_run)
     if args.command == "exec":
         return execute_feature(root, args.name, args.argv)
     return _dispatch_inspection(args, root)

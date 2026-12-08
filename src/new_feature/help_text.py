@@ -57,18 +57,18 @@ otherwise, use teardown afterward.
 """
 
 TEARDOWN_DESCRIPTION = """\
-Run cleanup, then remove the worktree and branch. Refuse dirty or unmerged work
+Run cleanup, then remove the worktree and any owned branch. Refuse dirty or unmerged work
 and same-user processes inside the worktree unless --force is supplied.
 Local files need identical target copies unless covered by built-in temporary
 patterns or safe_to_delete. Unpreserved local files stop normal removal.
 Use --dry-run to preview cleanup, removal, and refusals without changing resources. Cleanup failure stops removal even with --force.
-Without a manifest entry, .worktrees/NAME can still be removed, but configured
-cleanup is skipped because its environment is unavailable.
+For unmanaged worktrees, use the name or path shown by list. Configured cleanup
+is skipped. Worktrees outside .worktrees/ retain their local branches.
 Run from the original checkout or a managed feature worktree.
 """
 
 LIST_DESCRIPTION = """\
-Show managed features, their state, branches, and worktree paths.
+Show managed features and unmanaged Git worktrees, with their branches and paths.
 Use --json for versioned machine-readable state.
 Run from the original checkout or a managed feature worktree.
 """
