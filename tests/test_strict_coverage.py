@@ -266,7 +266,7 @@ def test_git_cleanliness_branch_ancestry_and_rollback(
     assert merge_in_progress(tmp_path) is False
     assert worktree_is_clean(tmp_path) is True
 
-    monkeypatch.setattr(git_module, "worktree_is_clean", lambda _root: False)
+    monkeypatch.setattr(git_module, "worktree_is_clean", lambda _root, **_options: False)
     with pytest.raises(NewFeatureError, match="rollback did not restore"):
         rollback_merge(tmp_path, revision=main_revision)
 

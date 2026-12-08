@@ -167,12 +167,35 @@ def pull_target(root: Path, *, target_branch: str, ignore_dirty: bool = False) -
     run_git(root, "pull", "--ff-only", capture=True)
 
 
-def worktree_is_clean(worktree: Path, *, allow_untracked: bool = False, inert: bool = False) -> bool:
+def worktree_is_clean(
+    worktree: Path,
+    *,
+    allow_untracked: bool = False,
+    inert: bool = False,
+    allow_nested_worktrees: bool = False,
+) -> bool:
     """Return whether a worktree has no staged, unstaged, or untracked changes."""
     args = ("--untracked-files=no",) if allow_untracked else ()
     options = inert_git_options(worktree) if inert else []
+    if allow_nested_worktrees and not allow_untracked:
+        result = run_git(
+            worktree, *options, "status", "--porcelain", "-z", "--untracked-files=all", capture=True
+        )
+        entries = [entry for entry in result.stdout.split("\0") if entry]
+        if not entries:
+            return True
+        nested = _nested_worktrees(worktree)
+        return all(entry.startswith("?? ") and Path(entry[3:]) in nested for entry in entries)
     result = run_git(worktree, *options, "status", "--porcelain", *args, capture=True)
     return not result.stdout.strip()
+
+
+def _nested_worktrees(root: Path) -> set[Path]:
+    return {
+        path.relative_to(root)
+        for path in worktree_inventory(root)
+        if path != root and path.is_relative_to(root) and (path / ".git").is_file()
+    }
 
 
 def untracked_paths(worktree: Path, *, excludes: list[str]) -> tuple[Path, ...]:
@@ -325,6 +348,8 @@ def ensure_merge_is_clean(root: Path, *, branch: str, target_branch: str) -> Non
 
 def checkout_target(root: Path, *, target_branch: str) -> None:
     """Select the target before assuming ownership of its rollback state."""
+    if worktree_branch(root) != target_branch:
+        _protect_nested_worktrees(root, branch_paths(root, target_branch) - branch_paths(root, "HEAD"))
     run_git(root, "checkout", target_branch)
 
 
@@ -371,7 +396,7 @@ def rollback_merge(root: Path, *, revision: str) -> None:
     rollback_failed = [
         resolve_revision(root, "HEAD") != revision,
         merge_in_progress(root),
-        not worktree_is_clean(root),
+        not worktree_is_clean(root, allow_nested_worktrees=True),
     ]
     if any(rollback_failed):
         raise NewFeatureError("managed merge rollback did not restore a clean target checkout")
@@ -381,6 +406,7 @@ def sync_target_with_origin(root: Path, *, target_branch: str) -> None:
     """Fast-forward the checked-out target to origin so a merge builds on published history."""
     base = target_merge_base(root, target_branch=target_branch, fetch=True)
     if base != target_branch:
+        _protect_nested_worktrees(root, branch_paths(root, base) - branch_paths(root, target_branch))
         run_git(root, "merge", "--ff-only", "--quiet", base, capture=True)
 
 
@@ -453,7 +479,9 @@ def git_environment() -> dict[str, str]:
 def _ensure_incoming_paths_safe(root: Path, *, branch: str, target_branch: str) -> None:
     # NOTE: README.md documents collision checks that protect ignored target files.
     tracked_target = branch_paths(root, target_branch)
-    for relative in branch_paths(root, branch) - tracked_target:
+    incoming = branch_paths(root, branch) - tracked_target
+    _protect_nested_worktrees(root, incoming)
+    for relative in incoming:
         destination = root / relative
         if destination.is_dir() and not destination.is_symlink():
             collision = bool(
@@ -477,3 +505,9 @@ def _ensure_incoming_paths_safe(root: Path, *, branch: str, target_branch: str) 
             if part not in tracked_target
         ):
             raise NewFeatureError(f"git merge would overwrite an existing local path: {relative}")
+
+
+def _protect_nested_worktrees(root: Path, incoming: set[Path]) -> None:
+    for worktree in _nested_worktrees(root):
+        if any(path.is_relative_to(worktree) or worktree.is_relative_to(path) for path in incoming):
+            raise NewFeatureError(f"incoming tracked paths overlap a linked worktree: {worktree}")

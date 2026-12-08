@@ -33,7 +33,7 @@ def allocate_env(
 ) -> dict[str, str]:
     """Allocate the environment exported to a feature's setup and agent processes."""
     # NOTE: README.md documents exported variables and the scope of allocator reservations.
-    env = _feature_identity(name, slug, branch, worktree, repo_root)
+    env = feature_identity(name, slug, branch, worktree, repo_root)
     reserved_ports = {
         value
         for record in manifest.features.values()
@@ -60,11 +60,12 @@ def feature_environment(root: Path, record: FeatureRecord) -> dict[str, str]:
     """Build child environment with authoritative feature identity, including legacy records."""
     return {
         **record.env,
-        **_feature_identity(record.name, record.slug, record.branch, root / record.worktree, root),
+        **feature_identity(record.name, record.slug, record.branch, root / record.worktree, root),
     }
 
 
-def _feature_identity(name: str, slug: str, branch: str, worktree: Path, repo_root: Path) -> dict[str, str]:
+def feature_identity(name: str, slug: str, branch: str, worktree: Path, repo_root: Path) -> dict[str, str]:
+    """Build standard lifecycle environment variables for a checkout."""
     return {
         "NEW_FEATURE_NAME": name,
         "NEW_FEATURE_SLUG": slug,

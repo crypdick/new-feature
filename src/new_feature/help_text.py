@@ -44,7 +44,8 @@ or installing optional hooks.
 """
 
 MERGE_DESCRIPTION = """\
-Check and merge a feature into its target branch. Requires clean feature and target checkouts.
+Check and merge a worktree's branch into its target. Requires clean feature and target checkouts.
+For unmanaged worktrees, use the name or path shown by list.
 --include-untracked copies local files, including ignored files, without committing them.
 --ignore-dirty stashes uncommitted target changes during the merge and restores them after.
 Built-in temporary paths and safe_to_delete patterns are excluded.
@@ -63,7 +64,7 @@ Local files need identical target copies unless covered by built-in temporary
 patterns or safe_to_delete. Unpreserved local files stop normal removal.
 Use --dry-run to preview cleanup, removal, and refusals without changing resources. Cleanup failure stops removal even with --force.
 For unmanaged worktrees, use the name or path shown by list. Configured cleanup
-is skipped. Worktrees outside .worktrees/ retain their local branches.
+is skipped. The local branch is removed unless it is the configured target.
 Run from the original checkout or a managed feature worktree.
 """
 
