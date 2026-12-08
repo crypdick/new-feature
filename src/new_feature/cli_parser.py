@@ -151,7 +151,7 @@ def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.Argumen
 
     teardown = subparsers.add_parser(
         "teardown",
-        help="clean up and remove a feature worktree",
+        help="clean up and remove a worktree",
         description=TEARDOWN_DESCRIPTION,
         epilog=(
             "Examples:\n"
@@ -163,8 +163,8 @@ def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.Argumen
     teardown.set_defaults(accepts_feature_name=True)
     teardown.add_argument(
         "name",
-        metavar="NAME",
-        help="feature name or worktree slug",
+        metavar="NAME_OR_PATH",
+        help="feature name, unmanaged worktree name, or its path from new-feature list",
     )
     teardown.add_argument(
         "--force",
@@ -181,7 +181,7 @@ def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.Argumen
     feature_list = subparsers.add_parser(
         "list",
         aliases=["status"],
-        help="show managed features and their current state",
+        help="show managed features and unmanaged worktrees",
         description=LIST_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

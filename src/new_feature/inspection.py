@@ -12,6 +12,7 @@ from new_feature.config import (
     config_fingerprint_changed,
     load_project_config,
 )
+from new_feature.control_checkout import unmanaged_worktrees
 from new_feature.feature_state import FeatureState, inspect_feature
 from new_feature.manifest import (
     FeatureRecord,
@@ -55,7 +56,7 @@ def feature_json(root: Path, record: FeatureRecord, state: FeatureState) -> dict
 
 
 def list_features(root: Path, *, json_output: bool) -> int:
-    """Show managed feature states, optionally as one JSON document."""
+    """Show managed feature states and unmanaged linked worktrees."""
     fingerprint = config_fingerprint(load_project_config(root))
     manifest = load_manifest(root)
     features: list[dict[str, object]] = []
@@ -67,8 +68,13 @@ def list_features(root: Path, *, json_output: bool) -> int:
         if not json_output:
             sys.stdout.write(f"{record.slug}\t{state.describe()}\t{record.branch}\t{record.worktree}\n")
         _worktree_warning(record, state)
+    unmanaged = []
+    for path, branch in sorted(unmanaged_worktrees(root, manifest).items()):
+        unmanaged.append({"name": path.name, "branch": branch, "worktree": str(path)})
+        if not json_output:
+            sys.stdout.write(f"{path.name}\tunmanaged\t{branch or '(detached)'}\t{path}\n")
     if json_output:
-        write_json({"command": "list", "ok": True, "features": features})
+        write_json({"command": "list", "ok": True, "features": features, "unmanaged_worktrees": unmanaged})
     return 0
 
 
