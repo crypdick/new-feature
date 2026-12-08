@@ -290,13 +290,20 @@ before removal; configured cleanup commands remain responsible for their own eff
 
 `new-feature list` also shows linked Git worktrees without a feature record as
 `unmanaged`, whether they live under `.worktrees/` or elsewhere. From the original
-checkout, pass the displayed path to `new-feature teardown`, or use the name if
-it is unique and doesn't match a managed feature. Teardown skips configured
-cleanup for unmanaged worktrees but still checks for dirty or unmerged work,
-unpreserved files, and live processes. The existing `.worktrees/NAME` fallback
-removes the local branch too, unless it is the target branch. Other unmanaged
-worktrees keep their branches. Teardown never removes the primary checkout or
-an unmanaged worktree with its own feature records or nested Git worktrees.
+checkout, pass the displayed path to `new-feature merge` or `new-feature teardown`.
+Use the name instead if it is unique and doesn't match a managed feature.
+Merge uses the configured target, runs the normal checks and push policy, and
+honors automatic teardown. Merge hooks receive standard `NEW_FEATURE_*`
+identity variables but no allocated environment values. No feature record is created.
+Detached worktrees must be on a branch before merging.
+A linked checkout nested in the target is not an untracked edit. Merge refuses
+incoming files that overlap such a checkout.
+
+Teardown skips configured cleanup for unmanaged worktrees but still checks for
+dirty or unmerged work, unpreserved files, and live processes. It removes the
+worktree and its local branch regardless of location, retaining the configured
+target branch. Teardown never removes the primary checkout or an unmanaged
+worktree with its own feature records or nested Git worktrees.
 
 Use `new-feature teardown NAME --dry-run` to preview the absolute worktree path,
 branch, target, cleanup commands, removal actions, and refusal reasons. Preview

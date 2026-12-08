@@ -8,7 +8,7 @@ from contextlib import contextmanager
 
 import pytest
 
-from new_feature import teardown
+from new_feature import worktree_target
 from new_feature.cli import main
 from tests.conftest import init_git_repo
 
@@ -42,7 +42,7 @@ def test_list_discovers_linked_worktrees_without_changing_managed_json(tmp_path,
     ]
 
 
-def test_teardown_external_worktree_by_path_retains_branch_and_skips_hooks(tmp_path, monkeypatch, capsys):
+def test_teardown_external_worktree_by_path_deletes_branch_and_skips_hooks(tmp_path, monkeypatch, capsys):
     root = tmp_path / "repo"
     root.mkdir()
     init_git_repo(root, '[tool.new-feature]\nteardown=["exit 42"]\n')
@@ -51,12 +51,138 @@ def test_teardown_external_worktree_by_path_retains_branch_and_skips_hooks(tmp_p
     monkeypatch.chdir(root)
 
     assert main(["teardown", worktree.name, "--dry-run"]) == 0
-    assert "Action: retain branch existing-branch" in capsys.readouterr().out
+    assert "Action: delete branch existing-branch" in capsys.readouterr().out
     assert main(["teardown", str(worktree)]) == 0
     assert "skipping configured teardown commands" in capsys.readouterr().err
     assert not worktree.exists()
-    assert git(root, "branch", "--list", "existing-branch") == "existing-branch"
+    assert not git(root, "branch", "--list", "existing-branch")
     assert not (root / ".new-feature/manifest.toml").exists()
+
+
+def test_teardown_preserves_target_branch_in_an_unmanaged_worktree(tmp_path, monkeypatch, capsys):
+    init_git_repo(tmp_path)
+    git(tmp_path, "branch", "-m", "primary")
+    worktree = tmp_path / "target-checkout"
+    git(tmp_path, "worktree", "add", "-b", "main", str(worktree))
+    monkeypatch.chdir(tmp_path)
+    assert main(["teardown", worktree.name, "--dry-run"]) == 0
+    assert "Action: retain branch main" in capsys.readouterr().out
+    assert main(["teardown", worktree.name]) == 0
+    assert not worktree.exists()
+    assert git(tmp_path, "branch", "--list", "main") == "main"
+
+
+def test_merge_unmanaged_by_path_runs_checks_and_copies_local_files(tmp_path, monkeypatch, capsys):
+    root = tmp_path / "repo"
+    root.mkdir()
+    init_git_repo(
+        root,
+        """[tool.new-feature]
+pre_merge = ['test "$PWD" = "$NEW_FEATURE_WORKTREE" && test "$NEW_FEATURE_BRANCH" = manual && test -z "${UNALLOCATED+x}"']
+post_merge = ['test "$PWD" = "$NEW_FEATURE_REPO_ROOT" && test -f committed']
+[tool.new-feature.env]
+UNALLOCATED = { value = "should not be set" }
+""",
+    )
+    monkeypatch.delenv("UNALLOCATED", raising=False)
+    worktree = tmp_path / "outside with spaces"
+    git(root, "worktree", "add", "-b", "manual", str(worktree))
+    (worktree / "committed").write_text("merge me", encoding="utf-8")
+    git(worktree, "add", "committed")
+    git(worktree, "commit", "-m", "Manual change")
+    (worktree / "draft").write_text("copy me", encoding="utf-8")
+    monkeypatch.chdir(root)
+
+    assert main(["merge", "--include-untracked", str(worktree)]) == 0
+    assert f"new-feature teardown '{worktree}'" in capsys.readouterr().out
+    assert (root / "committed").read_text(encoding="utf-8") == "merge me"
+    assert (root / "draft").read_text(encoding="utf-8") == "copy me"
+    assert not (root / ".new-feature/manifest.toml").exists()
+
+    assert main(["teardown", worktree.name]) == 0
+    assert not worktree.exists()
+    assert not git(root, "branch", "--list", "manual")
+
+
+@pytest.mark.parametrize("already_merged", [False, True])
+def test_unmanaged_merge_honors_auto_teardown(tmp_path, monkeypatch, already_merged):
+    init_git_repo(tmp_path, '[tool.new-feature]\nauto-teardown = true\nteardown=["exit 42"]\n')
+    worktree = tmp_path / "elsewhere/manual"
+    git(tmp_path, "worktree", "add", "-b", "manual", str(worktree))
+    git(worktree, "commit", "--allow-empty", "-m", "Manual change")
+    commit = git(worktree, "rev-parse", "HEAD")
+    if already_merged:
+        git(tmp_path, "merge", "--ff-only", "manual")
+    monkeypatch.chdir(tmp_path)
+
+    assert main(["merge", worktree.name]) == 0
+    git(tmp_path, "merge-base", "--is-ancestor", commit, "main")
+    assert not worktree.exists()
+    assert not git(tmp_path, "branch", "--list", "manual")
+    assert not (tmp_path / ".new-feature/manifest.toml").exists()
+
+
+def test_unmanaged_merge_rolls_back_when_post_merge_check_fails(tmp_path, monkeypatch, capsys):
+    init_git_repo(tmp_path, '[tool.new-feature]\nauto-teardown = true\npost_merge=["exit 47"]\n')
+    worktree = tmp_path / "elsewhere/manual"
+    git(tmp_path, "worktree", "add", "-b", "manual", str(worktree))
+    git(worktree, "commit", "--allow-empty", "-m", "Manual change")
+    feature = git(worktree, "rev-parse", "HEAD")
+    base = git(tmp_path, "rev-parse", "HEAD")
+    monkeypatch.chdir(tmp_path)
+
+    assert main(["merge", str(worktree)]) == 1
+    assert "exit code 47" in capsys.readouterr().err
+    assert git(tmp_path, "rev-parse", "HEAD") == base
+    assert not git(tmp_path, "status", "--porcelain", "--untracked-files=no")
+    assert worktree.is_dir()
+    assert git(tmp_path, "rev-parse", "refs/heads/manual") == feature
+
+
+def test_nested_unmanaged_merge_preserves_unrelated_dirty_target(tmp_path, monkeypatch, capsys):
+    init_git_repo(tmp_path)
+    worktree = tmp_path / "elsewhere/manual"
+    git(tmp_path, "worktree", "add", "-b", "manual", str(worktree))
+    git(worktree, "commit", "--allow-empty", "-m", "Manual change")
+    draft = tmp_path / "draft"
+    draft.write_text("uncommitted target work", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    assert main(["merge", worktree.name]) == 1
+    assert "--ignore-dirty" in capsys.readouterr().err
+
+    assert main(["merge", "--ignore-dirty", worktree.name]) == 0
+    git(tmp_path, "merge-base", "--is-ancestor", "manual", "main")
+    assert draft.read_text(encoding="utf-8") == "uncommitted target work"
+    assert not git(tmp_path, "stash", "list")
+    assert (worktree / ".git").is_file()
+
+
+def test_merge_refuses_incoming_files_inside_a_linked_worktree(tmp_path, monkeypatch, capsys):
+    init_git_repo(tmp_path)
+    worktree = tmp_path / "elsewhere/manual"
+    git(tmp_path, "worktree", "add", "-b", "manual", str(worktree))
+    relative = worktree.relative_to(tmp_path) / "incoming"
+    file = worktree / relative
+    file.parent.mkdir(parents=True)
+    file.write_text("do not write into the linked checkout", encoding="utf-8")
+    git(worktree, "add", str(relative))
+    git(worktree, "commit", "-m", "Overlap linked worktree")
+    base = git(tmp_path, "rev-parse", "HEAD")
+    monkeypatch.chdir(tmp_path)
+    assert main(["merge", worktree.name]) == 1
+    assert "incoming tracked paths overlap a linked worktree" in capsys.readouterr().err
+    assert git(tmp_path, "rev-parse", "HEAD") == base
+    assert not (tmp_path / relative).exists()
+
+
+def test_merge_refuses_detached_unmanaged_worktree(tmp_path, monkeypatch, capsys):
+    init_git_repo(tmp_path)
+    worktree = tmp_path / "elsewhere/detached"
+    git(tmp_path, "worktree", "add", "--detach", str(worktree))
+    monkeypatch.chdir(tmp_path)
+    assert main(["merge", str(worktree)]) == 1
+    assert "cannot merge a detached worktree" in capsys.readouterr().err
+    assert worktree.is_dir()
 
 
 def test_ambiguous_names_and_nonworktrees_cannot_be_removed(tmp_path, monkeypatch, capsys):
@@ -155,7 +281,7 @@ def test_teardown_refuses_if_path_selector_changes_branch_during_lock(tmp_path, 
         git(worktree, "switch", "-c", "replacement")
         yield
 
-    monkeypatch.setattr(teardown, "feature_operation_lock", switch_branch)
+    monkeypatch.setattr(worktree_target, "feature_operation_lock", switch_branch)
     assert main(["teardown", str(worktree), "--force"]) == 1
-    assert "teardown target changed" in capsys.readouterr().err
+    assert "worktree target changed" in capsys.readouterr().err
     assert worktree.is_dir()

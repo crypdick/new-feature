@@ -110,7 +110,7 @@ def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.Argumen
 
     merge = subparsers.add_parser(
         "merge",
-        help="check and merge a managed feature",
+        help="check and merge a worktree branch",
         description=MERGE_DESCRIPTION,
         epilog="Example:\n  new-feature merge billing-webhooks",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -126,7 +126,11 @@ def _build_parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.Argumen
         help="stash uncommitted target changes during the merge and restore them afterwards",
     )
     merge.set_defaults(accepts_feature_name=True)
-    merge.add_argument("name", metavar="NAME", help="feature name or slug shown by `new-feature list`")
+    merge.add_argument(
+        "name",
+        metavar="NAME_OR_PATH",
+        help="feature name, unmanaged worktree name, or its path from new-feature list",
+    )
     merge.add_argument(
         "git_args",
         nargs=argparse.REMAINDER,

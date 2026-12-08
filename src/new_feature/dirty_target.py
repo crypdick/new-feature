@@ -15,7 +15,9 @@ if TYPE_CHECKING:
 
 
 @contextmanager
-def uncommitted_changes_set_aside(root: Path, *, purpose: str) -> Iterator[None]:
+def uncommitted_changes_set_aside(
+    root: Path, *, purpose: str, allow_nested_worktrees: bool = False
+) -> Iterator[None]:
     """Stash uncommitted changes, including untracked files, and restore them afterwards.
 
     Restoring runs on success and failure. When the stash cannot be applied
@@ -23,7 +25,7 @@ def uncommitted_changes_set_aside(root: Path, *, purpose: str) -> Iterator[None]
     """
     # NOTE: README.md documents --ignore-dirty and its retained-stash recovery.
     stash = None
-    if not worktree_is_clean(root):
+    if not worktree_is_clean(root, allow_nested_worktrees=allow_nested_worktrees):
         message = f"new-feature {purpose} {uuid.uuid4().hex[:12]}"
         run_git(root, "stash", "push", "--include-untracked", "--quiet", "--message", message, capture=True)
         # Git stashes nothing for changes such as dirty submodules; callers' clean checks still apply.

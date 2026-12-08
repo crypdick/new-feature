@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import argparse  # noqa: TC003 - package-wide beartype needs annotation types at runtime
+import shlex
 import sys
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 
 from new_feature import agent as agent_module
-from new_feature.allocator import feature_environment
 from new_feature.changes import inspect_changes
 from new_feature.cli_parser import parse_args, wants_json
 from new_feature.commands import run_commands
@@ -40,22 +40,16 @@ from new_feature.gitignore import ensure_generated_paths_ignored
 from new_feature.hook_install import install_rules
 from new_feature.inspection import doctor, list_features, warn_if_config_changed, write_json
 from new_feature.lifecycle import merge_failure_log
-from new_feature.manifest import (
-    FeatureRecord,
-    feature_operation_lock,
-    load_manifest,
-    manifest_lock,
-    record_feature_status,
-    target_merge_lock,
-)
+from new_feature.manifest import record_feature_status, target_merge_lock
 from new_feature.merge_transaction import MergeTransaction
 from new_feature.navigation import print_feature_completions, print_feature_path, print_shell_completion
 from new_feature.prune import prune_features
 from new_feature.rule_checker import main as check_rule
-from new_feature.slug import feature_key, slugify
-from new_feature.teardown import teardown, teardown_command
+from new_feature.slug import feature_key
+from new_feature.teardown import teardown_command, teardown_target
 from new_feature.untracked import copy_local_files, local_paths, validate_local_paths
 from new_feature.worktree_guidance import build_teardown_reminder
+from new_feature.worktree_target import WorktreeTarget, lock_worktree
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -116,14 +110,13 @@ def _dispatch(args: argparse.Namespace, root: Path) -> int:
             ),
         )
     if args.command == "merge":
-        with feature_operation_lock(root, slugify(args.name)):
-            return _merge(
-                root,
-                args.name,
-                git_args=tuple(args.git_args),
-                include_untracked=args.include_untracked,
-                ignore_dirty=args.ignore_dirty,
-            )
+        return _merge(
+            root,
+            args.name,
+            git_args=tuple(args.git_args),
+            include_untracked=args.include_untracked,
+            ignore_dirty=args.ignore_dirty,
+        )
     if args.command == "teardown":
         return teardown_command(root, args.name, force=args.force, dry_run=args.dry_run)
     if args.command == "exec":
@@ -164,47 +157,48 @@ def _setup(root: Path, *, agent_options: agent_module.AgentLaunchOptions) -> int
 def _commit_feature_merge(
     root: Path,
     config: ProjectConfig,
-    record: FeatureRecord,
+    source: WorktreeTarget,
     *,
     git_args: tuple[str, ...],
     transaction: MergeTransaction,
-) -> FeatureRecord:
-    if not is_branch_merged(root, branch=record.branch, target_branch=record.target_branch):
+) -> None:
+    if not is_branch_merged(root, branch=source.merge_branch, target_branch=source.target_branch):
         merge_feature_branch(
             root,
-            branch=record.branch,
-            target_branch=record.target_branch,
+            branch=source.merge_branch,
+            target_branch=source.target_branch,
             git_args=git_args,
         )
         # NOTE: README.md documents that custom Git arguments may commit before post-merge checks.
-        pending_commit = merge_in_progress(root) or not worktree_is_clean(root)
+        pending_commit = merge_in_progress(root) or not worktree_is_clean(root, allow_nested_worktrees=True)
         if not pending_commit and not is_branch_merged(
-            root, branch=record.branch, target_branch=record.target_branch
+            root, branch=source.merge_branch, target_branch=source.target_branch
         ):
             raise NewFeatureError("git merge did not integrate the feature branch")
         transaction.prepared()
         run_commands(
             config.post_merge,
             cwd=root,
-            env=feature_environment(root, record),
-            failure_log=merge_failure_log(root, record.slug, phase="post-merge"),
+            env=source.environment(root),
+            failure_log=merge_failure_log(root, source.lock_slug, phase="post-merge"),
         )
         if transaction.pending_commit():
-            commit_merge(root, name=record.name, git_args=git_args)
+            commit_merge(root, name=source.name, git_args=git_args)
             transaction.committed()
-    return record_feature_status(root, feature_key(record.slug), status="merged")
+    if source.record is not None:
+        record_feature_status(root, feature_key(source.record.slug), status="merged")
 
 
 def _merge_target(
     root: Path,
     config: ProjectConfig,
-    record: FeatureRecord,
+    source: WorktreeTarget,
     *,
     git_args: tuple[str, ...],
     local_files: tuple[Path, ...] | None = None,
-) -> FeatureRecord:
+) -> None:
     """Merge into the target checkout; the caller holds target_merge_lock."""
-    if not worktree_is_clean(root):
+    if not worktree_is_clean(root, allow_nested_worktrees=True):
         raise NewFeatureError(
             "target checkout has uncommitted changes; commit or stash them before merging, "
             "or pass --ignore-dirty to set them aside during the merge"
@@ -212,18 +206,18 @@ def _merge_target(
     tracked = (
         set()
         if local_files is None
-        else branch_paths(root, record.target_branch) | branch_paths(root, record.branch)
+        else branch_paths(root, source.target_branch) | branch_paths(root, source.merge_branch)
     )
     if local_files is not None:
-        validate_local_paths(root, root / record.worktree, local_files, tracked)
+        validate_local_paths(root, source.worktree, local_files, tracked)
     # NOTE: docs/ARCHITECTURE.md requires target selection before rollback ownership.
-    checkout_target(root, target_branch=record.target_branch)
+    checkout_target(root, target_branch=source.target_branch)
     if config.push:
         # NOTE: README.md documents syncing with origin before merging when push is enabled.
-        sync_target_with_origin(root, target_branch=record.target_branch)
-    transaction = MergeTransaction(root, record.branch)
+        sync_target_with_origin(root, target_branch=source.target_branch)
+    transaction = MergeTransaction(root, source.merge_branch)
     try:
-        record = _commit_feature_merge(root, config, record, git_args=git_args, transaction=transaction)
+        _commit_feature_merge(root, config, source, git_args=git_args, transaction=transaction)
     except BaseException as merge_error:
         try:
             transaction.rollback()
@@ -233,35 +227,34 @@ def _merge_target(
             ) from merge_error
         raise
     if local_files is not None:
-        copy_local_files(root, root / record.worktree, local_files, branch_paths(root, record.target_branch))
-    _publish(root, config, record)
-    return record
+        copy_local_files(root, source.worktree, local_files, branch_paths(root, source.target_branch))
+    _publish(root, config, source)
 
 
-def _publish(root: Path, config: ProjectConfig, record: FeatureRecord) -> None:
+def _publish(root: Path, config: ProjectConfig, source: WorktreeTarget) -> None:
     if not config.push:
         return
     # NOTE: README.md documents that post_push runs only after a successful push.
     try:
-        push_target(root, target_branch=record.target_branch)
+        push_target(root, target_branch=source.target_branch)
     except NewFeatureError as exc:
         raise NewFeatureError(
             f"merge is committed locally but not published ({exc}); post_push commands did not run. "
-            f"If origin moved, run `git reset --keep origin/{record.target_branch}` in the target checkout "
+            f"If origin moved, run `git reset --keep origin/{source.target_branch}` in the target checkout "
             "and rerun merge; otherwise rerun merge to retry the push"
         ) from exc
     run_commands(
         config.post_push,
         cwd=root,
-        env=feature_environment(root, record),
-        failure_log=merge_failure_log(root, record.slug, phase="post-push"),
+        env=source.environment(root),
+        failure_log=merge_failure_log(root, source.lock_slug, phase="post-push"),
     )
 
 
 def _target_changes_set_aside(
     root: Path,
     config: ProjectConfig,
-    record: FeatureRecord,
+    source: WorktreeTarget,
     *,
     enabled: bool,
     local_files: tuple[Path, ...] | None,
@@ -270,12 +263,14 @@ def _target_changes_set_aside(
         return nullcontext()
     ensure_changes_clear_of_merge(
         root,
-        branch=record.branch,
-        target_branch=record.target_branch,
+        branch=source.merge_branch,
+        target_branch=source.target_branch,
         fetch=config.push,
         local_files=local_files or (),
     )
-    return uncommitted_changes_set_aside(root, purpose=f"merge --ignore-dirty {record.slug}")
+    return uncommitted_changes_set_aside(
+        root, purpose=f"merge --ignore-dirty {source.lock_slug}", allow_nested_worktrees=True
+    )
 
 
 def _merge(
@@ -287,71 +282,89 @@ def _merge(
     ignore_dirty: bool = False,
 ) -> int:
     config = load_project_config(root)
-    key = feature_key(slugify(name))
-    with manifest_lock(root):
-        manifest = load_manifest(root)
-        record = manifest.features.get(key)
-        if record is None:
-            raise NewFeatureError(f"unknown feature: {name}")
-    require_setup_complete(record)
-    warn_if_config_changed(config, record)
-    worktree = require_managed_worktree(root, root / record.worktree, record.branch)
+    ensure_generated_paths_ignored(root)
+    with lock_worktree(root, name, config) as source:
+        return _merge_worktree(
+            root,
+            config,
+            source,
+            git_args=git_args,
+            include_untracked=include_untracked,
+            ignore_dirty=ignore_dirty,
+        )
+
+
+def _merge_worktree(  # noqa: PLR0913 - merge modifiers are independent CLI options
+    root: Path,
+    config: ProjectConfig,
+    source: WorktreeTarget,
+    *,
+    git_args: tuple[str, ...],
+    include_untracked: bool,
+    ignore_dirty: bool,
+) -> int:
+    branch = source.merge_branch
+    if source.record is not None:
+        require_setup_complete(source.record)
+        warn_if_config_changed(config, source.record)
+    worktree = require_managed_worktree(root, source.worktree, branch)
     _require_feature_clean(worktree, include_untracked=include_untracked)
     with target_merge_lock(root):
         # NOTE: docs/ARCHITECTURE.md documents Git-derived integration; README.md covers push retries.
-        already_merged = is_branch_merged(root, branch=record.branch, target_branch=record.target_branch)
+        already_merged = is_branch_merged(root, branch=branch, target_branch=source.target_branch)
         if already_merged:
             if include_untracked:
                 paths = local_paths(worktree, config.safe_to_delete)
-                with _target_changes_set_aside(root, config, record, enabled=ignore_dirty, local_files=paths):
+                with _target_changes_set_aside(root, config, source, enabled=ignore_dirty, local_files=paths):
                     if not worktree_is_clean(root, allow_untracked=True):
                         raise NewFeatureError(
                             "target checkout has uncommitted tracked changes; commit or stash them "
                             "before merging, or pass --ignore-dirty to set them aside during the merge"
                         )
-                    tracked = branch_paths(root, record.target_branch)
+                    tracked = branch_paths(root, source.target_branch)
                     validate_local_paths(root, worktree, paths, tracked)
-                    checkout_target(root, target_branch=record.target_branch)
+                    checkout_target(root, target_branch=source.target_branch)
                     copy_local_files(root, worktree, paths, tracked)
-            if record.status != "merged":
-                record_feature_status(root, key, status="merged")
-            _publish(root, config, record)
+            if source.record is not None and source.record.status != "merged":
+                record_feature_status(root, feature_key(source.record.slug), status="merged")
+            _publish(root, config, source)
     if already_merged:
-        return _finish_merge(root, config, record)
+        return _finish_merge(root, config, source)
     # NOTE: README.md documents refusing origin conflicts, divergence, and push access before checks.
-    base = target_merge_base(root, target_branch=record.target_branch, fetch=config.push)
+    base = target_merge_base(root, target_branch=source.target_branch, fetch=config.push)
     if not git_args:
-        ensure_merge_is_clean(root, branch=record.branch, target_branch=base)
+        ensure_merge_is_clean(root, branch=branch, target_branch=base)
     if config.push:
-        ensure_push_possible(root, base=base, target_branch=record.target_branch)
+        ensure_push_possible(root, base=base, target_branch=source.target_branch)
     if config.pre_merge:
         print("new-feature: running pre-merge checks", file=sys.stderr, flush=True)
     # NOTE: README.md documents retained merge-check diagnostics.
     run_commands(
         config.pre_merge,
         cwd=worktree,
-        env=feature_environment(root, record),
-        failure_log=merge_failure_log(root, record.slug, phase="pre-merge"),
+        env=source.environment(root),
+        failure_log=merge_failure_log(root, source.lock_slug, phase="pre-merge"),
     )
-    require_managed_worktree(root, worktree, record.branch)
+    require_managed_worktree(root, worktree, branch)
     _require_feature_clean(worktree, include_untracked=include_untracked)
     local_files = local_paths(worktree, config.safe_to_delete) if include_untracked else None
     with (
         target_merge_lock(root),
-        _target_changes_set_aside(root, config, record, enabled=ignore_dirty, local_files=local_files),
+        _target_changes_set_aside(root, config, source, enabled=ignore_dirty, local_files=local_files),
     ):
-        record = _merge_target(root, config, record, git_args=git_args, local_files=local_files)
-    return _finish_merge(root, config, record)
+        _merge_target(root, config, source, git_args=git_args, local_files=local_files)
+    return _finish_merge(root, config, source)
 
 
-def _finish_merge(root: Path, config: ProjectConfig, record: FeatureRecord) -> int:
+def _finish_merge(root: Path, config: ProjectConfig, source: WorktreeTarget) -> int:
     # NOTE: README.md documents optional teardown after merge, local file transfer, and push.
     if not config.auto_teardown:
-        print(build_teardown_reminder(record.slug))
+        selector = source.record.slug if source.record is not None else shlex.quote(str(source.worktree))
+        print(build_teardown_reminder(selector, managed=source.record is not None))
         return 0
     print("Feature merged. Running automatic teardown.", flush=True)
     try:
-        return teardown(root, record.slug, force=False)
+        return teardown_target(root, source, load_project_config(root), force=False)
     except NewFeatureError as exc:
         raise NewFeatureError(f"merge succeeded but auto-teardown failed: {exc}") from exc
 

@@ -23,10 +23,11 @@ def build_worktree_ready_message(worktree: Path, slug: str, *, inert: bool) -> s
     )
 
 
-def build_teardown_reminder(slug: str) -> str:
+def build_teardown_reminder(selector: str, *, managed: bool = True) -> str:
     """Return the successful-merge reminder to clean up a feature worktree."""
     # NOTE: README.md's Lifecycle section documents teardown after a successful merge.
+    kind = "managed worktrees" if managed else "worktrees"
     return (
-        "Feature merged. @agents: do not orphan managed worktrees, teardown now if worktree "
-        f"no longer needed: `new-feature teardown {slug}`."
+        f"Feature merged. @agents: do not orphan {kind}, teardown now if worktree "
+        f"no longer needed: `new-feature teardown {selector}`."
     )
