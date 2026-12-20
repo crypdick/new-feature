@@ -37,8 +37,30 @@ type _ShellPart = list[str] | str  # Command words or an unquoted shell operator
 _HEREDOC_TOKENS = re.compile(
     r"\#[^\n]*|"
     r"""(?:[^\s;&|()<>'"\\]+|\\[\s\S]|'[^']*'|"(?:\\[\s\S]|[^"\\])*")+|"""
-    r"<<-|[;&|()<>\n]+"
+    r"<\(|>\(|<<<|<<-|<<|<>|<&|&>>|&>|>>|>\||>&|&&|\|\||[;&|()<>\n]"
 )
+
+
+class Redirect(str):
+    """An unquoted redirection operator, distinct from a literal argument."""
+
+    __slots__ = ()
+
+
+def without_redirects(arguments: list[str]) -> list[str]:
+    result: list[str] = []
+    index = 0
+    while index < len(arguments):
+        word = arguments[index]
+        following = arguments[index + 1] if index + 1 < len(arguments) else ""
+        if isinstance(word, Redirect):
+            index += 2
+            continue
+        # A file descriptor number such as the 2 in 2>/dev/null belongs to the redirect.
+        if not (word.isdigit() and isinstance(following, Redirect)):
+            result.append(word)
+        index += 1
+    return result
 
 
 class _UnsupportedShellSyntaxError(Exception):
@@ -77,16 +99,7 @@ def _parse_shell_parts(command: str) -> list[_ShellPart]:
             continue
         # NOTE: docs/ARCHITECTURE.md excludes heredoc data from shell command checks.
         raw_words = _HEREDOC_TOKENS.findall(header)
-        for raw in raw_words:
-            if raw.startswith("#"):
-                continue
-            # Process substitution contains nested commands, not a literal redirect.
-            if raw.startswith(("<(", ">(")):
-                raise _UnsupportedShellSyntaxError("process substitution")
-            if re.fullmatch(r"[;&|()\n]+", raw):
-                tokens.extend((part, True) for part in re.findall(r"&&|\|\||[;&|()\n]", raw))
-            else:
-                tokens.extend((word, False) for word in shlex.split(raw, comments=False))
+        tokens.extend(_header_tokens(raw_words))
         heredocs.extend(
             (shlex.split(target, comments=False)[0], operator == "<<-")
             for operator, target in itertools.pairwise(raw_words)
@@ -94,6 +107,21 @@ def _parse_shell_parts(command: str) -> list[_ShellPart]:
         )
         header = ""
     return [] if header else _shell_commands(tokens)
+
+
+def _header_tokens(raw_words: list[str]) -> Iterator[tuple[str, bool]]:
+    for raw in raw_words:
+        if raw.startswith("#"):
+            continue
+        # Process substitution contains nested commands, not a literal redirect.
+        if raw.startswith(("<(", ">(")):
+            raise _UnsupportedShellSyntaxError("process substitution")
+        if re.fullmatch(r"[;&|()\n]+", raw):
+            yield raw, True
+        elif raw.startswith(("<", ">", "&>")):
+            yield Redirect(raw), False
+        else:
+            yield from ((word, False) for word in shlex.split(raw, comments=False))
 
 
 def _shell_commands(tokens: list[tuple[str, bool]]) -> list[_ShellPart]:
@@ -104,7 +132,7 @@ def _shell_commands(tokens: list[tuple[str, bool]]) -> list[_ShellPart]:
             if words:
                 commands.append(words)
                 words = []
-            if word == "\n" and commands and commands[-1] == "|":
+            if word == "\n" and commands and commands[-1] in ("|", "&&", "||"):
                 continue
             commands.append(word.removesuffix("\n"))
         else:
@@ -175,16 +203,20 @@ def _commands_with_cwd(command: str, *, cwd: Path) -> Iterator[tuple[Path, list[
             state.operator = part
         else:
             incoming = state.incoming()
-            if part[0] == "cd":
-                success = _cd_directories(part, incoming)
-            else:
+            is_cd = part[0] == "cd"
+            success = _cd_directories(without_redirects(part), incoming) if is_cd else incoming
+            # Redirections open in the original directory, before cd runs.
+            if not is_cd or _has_redirect(part):
                 for directory in sorted(incoming):
                     yield directory, part
-                success = incoming
             state.update(success, incoming, before_pipe=before_pipe)
             state.operator = state.operator if before_pipe else ";"
     if scopes:
         raise _UnsupportedShellSyntaxError("unclosed subshell")
+
+
+def _has_redirect(words: list[str]) -> bool:
+    return any(isinstance(word, Redirect) for word in words)
 
 
 def _current_shell_words(words: list[str]) -> list[str]:

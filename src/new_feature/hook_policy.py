@@ -16,7 +16,7 @@ from typing import NewType, TypedDict
 from new_feature.config import load_project_config
 from new_feature.git import git_environment
 from new_feature.manifest import target_merge_lock_held
-from new_feature.shell_commands import commands_with_cwd, parse_shell_commands
+from new_feature.shell_commands import Redirect, commands_with_cwd, parse_shell_commands, without_redirects
 
 BranchName = NewType("BranchName", str)
 WorktreeAction = NewType("WorktreeAction", str)
@@ -47,7 +47,6 @@ _SUDO_OPTIONS_WITH_VALUES = {
 }
 _STALE_RECORD_SECONDS = 24 * 60 * 60
 _REDIRECT_WRITES = {">", ">>", ">|", "&>", "&>>", "<>"}
-_REDIRECT_OPERATORS = _REDIRECT_WRITES | {"<", "<<", "<<<", ">&", "<&"}
 _FD_DUPLICATION = re.compile(r"\d+-?|-\Z")
 _IN_PLACE_EDITORS = {"sed", "perl"}
 _IN_PLACE_SCRIPT_OPTIONS = {"-e", "-f", "--expression", "--file"}
@@ -290,6 +289,8 @@ def _utility_follows_symlinks(executable: str, command: list[str], path: Path, *
 def _redirect_targets(command: list[str]) -> list[str]:
     targets = []
     for operator, target in itertools.pairwise(command):
+        if not isinstance(operator, Redirect):
+            continue
         if operator in _REDIRECT_WRITES or (operator == ">&" and not _FD_DUPLICATION.fullmatch(target)):
             targets.append(target)
     return targets
@@ -300,7 +301,7 @@ def _utility_targets(command: list[str]) -> list[str]:
     if index is None:
         return []
     executable = Path(command[index]).name
-    arguments = _without_redirects(command[index + 1 :])
+    arguments = without_redirects(command[index + 1 :])
     if executable in _IN_PLACE_EDITORS:
         return _in_place_targets(arguments)
     if executable not in _LAST_ARGUMENT_WRITERS | _ALL_ARGUMENT_WRITERS:
@@ -319,22 +320,6 @@ def _in_place_targets(arguments: list[str]) -> list[str]:
     operands = _operands(arguments, options_with_values=_IN_PLACE_SCRIPT_OPTIONS)
     has_script_option = any(word.split("=", 1)[0] in _IN_PLACE_SCRIPT_OPTIONS for word in arguments)
     return operands if has_script_option else operands[1:]
-
-
-def _without_redirects(arguments: list[str]) -> list[str]:
-    result: list[str] = []
-    index = 0
-    while index < len(arguments):
-        word = arguments[index]
-        following = arguments[index + 1] if index + 1 < len(arguments) else ""
-        if word in _REDIRECT_OPERATORS:
-            index += 2
-            continue
-        # A file descriptor number such as the 2 in 2>/dev/null belongs to the redirect.
-        if not (word.isdigit() and following in _REDIRECT_OPERATORS):
-            result.append(word)
-        index += 1
-    return result
 
 
 def _operands(arguments: list[str], *, options_with_values: set[str]) -> list[str]:

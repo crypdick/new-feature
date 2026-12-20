@@ -335,3 +335,31 @@ def test_inferred_directories_include_actual_bash_directories(checkouts, command
         check=True,
     )
     assert set(result.stdout.splitlines()) <= inferred
+
+
+@pytest.mark.parametrize("join", [" && ", " &&\n", " && # enter worktree\n"])
+def test_worktree_heredoc_uses_successful_cd(checkouts, join):
+    target, feature = checkouts
+    command = f"cd -- {feature}{join}python3 - <<'EOF' > README.md\nprint('rm README.md')\nEOF"
+    event = {"kind": "shell", "cwd": str(target), "command": command, "tool_use_id": "heredoc"}
+    assert not should_block("target-branch", event)
+    subprocess.run(["bash", "-c", command], cwd=target, check=True)
+    assert not should_block("target-shell-changes", event)
+    assert (feature / "README.md").read_text() == "rm README.md\n"
+    assert (target / "README.md").read_text() == "# demo\n"
+
+
+@pytest.mark.parametrize("command", ["printf '%s' '>' README.md", "echo \\> README.md", "echo '>>' file"])
+def test_only_unquoted_redirect_writes_to_temporary_file(checkouts, tmp_path, command):
+    target, _ = checkouts
+    output = tmp_path / "result"
+    command = f"{command} > {output}"
+    assert not should_block("target-branch", {"kind": "shell", "cwd": str(target), "command": command})
+    subprocess.run(["bash", "-c", command], cwd=target, check=True)
+    assert output.read_text().startswith(">")
+
+
+@pytest.mark.parametrize("command", ["true &&>README.md", "cd . > README.md", "touch '>' README.md"])
+def test_shell_write_blocked_before_execution(checkouts, command):
+    target, _ = checkouts
+    assert should_block("target-branch", {"kind": "shell", "cwd": str(target), "command": command})
