@@ -140,6 +140,8 @@ Guards enforce these policies through i-insist:
 
 Edit checks also cover common shell writes: output redirections, `tee`, in-place
 `sed` and `perl`, `cp`, `install`, `ln`, `mv`, `rm`, `touch`, and `truncate`.
+Quoted or escaped operators are arguments, not redirects. A redirect on `cd` opens
+before the directory changes. Newlines after `&&`, `||`, or `|` continue the list.
 Guards recognize Git directory options, literal `cd` commands, subshell scopes and
 AND/OR lists, preserving shell's logical symlink-parent semantics. Leading assignments
 and current-shell `command`/`builtin` prefixes are recognized; external `env` and
