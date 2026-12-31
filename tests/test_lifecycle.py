@@ -251,7 +251,7 @@ def test_failed_post_merge_preserves_unowned_target_files(
     assert load_manifest(tmp_path).features["my_feature"].status == "active"
 
 
-def test_merge_runs_checks_commits_and_prints_teardown_reminder(
+def test_merge_into_unprotected_branch_runs_checks_and_prints_teardown_reminder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     from tests.conftest import init_git_repo
@@ -265,6 +265,7 @@ name = "demo"
 [tool.new-feature] # temporal-ok
 pre_merge = ["test -f feature.txt"]
 post_merge = ["test -f feature.txt"]
+protected_branches = ["my-feature", "main-next"]
 push = false
 """,
     )
@@ -447,7 +448,7 @@ def test_protected_target_refuses_merge_and_push_retry(
 
     init_git_repo(
         tmp_path,
-        '[tool.new-feature]\nallow_local_merge = false\npre_merge = ["touch ran"]\n',
+        '[tool.new-feature]\nprotected_branches = ["main"]\npre_merge = ["touch ran"]\n',
     )
     monkeypatch.chdir(tmp_path)
     assert main(["topic", "--no-agent"]) == 0
@@ -456,11 +457,15 @@ def test_protected_target_refuses_merge_and_push_retry(
         subprocess.run(["git", "commit", "--allow-empty", "-m", "feature"], cwd=worktree, check=True)
     else:
         # The integrated branch path normally retries publication without pre-merge checks.
-        (tmp_path / ".new-feature.local.toml").write_text("allow_local_merge = true\npush = true\n")
+        (tmp_path / ".new-feature.local.toml").write_text(
+            'target_branch = "dev"\nprotected_branches = []\npush = true\n'
+        )
     head = git.resolve_revision(tmp_path, "HEAD")
     capsys.readouterr()
     assert main(["merge", "topic", "--no-ff"]) == 1
-    assert "open a merge or pull request" in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert "target branch 'main' is protected" in error
+    assert "open a merge or pull request" in error
     assert git.resolve_revision(tmp_path, "HEAD") == head
     assert not (worktree / "ran").exists()
     assert load_manifest(tmp_path).features["topic"].status == "active"

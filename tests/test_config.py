@@ -29,7 +29,7 @@ def test_load_project_config_defaults(tmp_path: Path):
     assert config.setup_prompt is None
     assert config.pull_before_create is False
     assert config.push is False
-    assert config.allow_local_merge is True
+    assert config.protected_branches == frozenset()
     assert config.auto_teardown is False
     assert config.setup == []
     assert config.pre_merge == []
@@ -275,3 +275,10 @@ def test_config_checks_effective_allocation_bounds(tmp_path: Path, allocator: st
     (tmp_path / ".new-feature.toml").write_text(f'[env]\nVALUE={{allocate="{allocator}",{bounds}}}\n')
     with pytest.raises(NewFeatureError, match="min must not exceed max"):
         load_project_config(tmp_path)
+
+
+def test_local_protection_extends_shared_branches(tmp_path: Path):
+    (tmp_path / ".new-feature.toml").write_text('protected_branches = ["main"]\n')
+    (tmp_path / ".new-feature.local.toml").write_text('protected_branches = ["release/stable"]\n')
+
+    assert load_project_config(tmp_path).protected_branches == {"main", "release/stable"}

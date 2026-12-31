@@ -49,7 +49,7 @@ For unmanaged worktrees, use the name or path shown by list.
 --include-untracked copies local files, including ignored files, without committing them.
 --ignore-dirty stashes uncommitted target changes during the merge and restores them after.
 Built-in temporary paths and safe_to_delete patterns are excluded.
-With allow_local_merge = false, open a merge or pull request instead.
+For targets in protected_branches, open a merge or pull request instead.
 Failed checks stop the merge. The command pushes only when push = true.
 With auto-teardown = true, success runs normal teardown after any push.
 Teardown failure leaves the merge intact and returns nonzero.

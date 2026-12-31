@@ -133,7 +133,7 @@ Guards enforce these policies through i-insist:
   a feature checkout's symlink does not write its target. Utilities still follow
   symlinks used as directory destinations unless their no-directory options apply,
   and `sed --follow-symlinks` explicitly protects the content destination.
-- Use a merge or pull request when `allow_local_merge = false`; otherwise
+- Use a merge or pull request for targets listed in `protected_branches`; otherwise
   use `new-feature merge` for local integration. Merges on feature
   branches, `--continue`, `--abort`, `--quit`, help, and `git commit` remain allowed.
 - Arguments after the feature name pass through to `git merge`; supplying them skips

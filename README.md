@@ -145,11 +145,14 @@ APP_ENV = { value = "development" }
 
 `target_branch` is the branch features start from and merge into.
 
-For a protected target, set `allow_local_merge = false` in the shared configuration.
-Unlike `push = false`, this stops `new-feature merge` before checks, local changes
-or push retries. A local override can disable merges but can't re-enable them
-against shared policy. The default is `true`. Keep branch protection on the
-server: this setting doesn't restrict Git itself.
+Set `protected_branches = ["main", "release/stable"]` to require remote review
+for those exact target names. The default list is empty. A local override can
+add branches but cannot remove shared protections. Managed worktrees keep the
+target recorded at creation, even if `target_branch` changes later.
+
+Unlike `push = false`, branch protection stops `new-feature merge` before
+lifecycle checks, target changes or push retries. Keep server-side protection:
+this setting doesn't restrict Git itself.
 
 Run project checks in the worktree, push the feature branch and open a merge
 or pull request. After the server merges it, run `git pull --ff-only` on the
