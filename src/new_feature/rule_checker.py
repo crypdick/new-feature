@@ -26,7 +26,7 @@ MESSAGES = {
     ),
     # NOTE: docs/ARCHITECTURE.md explains why snapshots cannot attribute changes to a command.
     "target-shell-changes": "Detected tracked changes in the target checkout. Snapshots cannot identify which command or session made them. Check git status and git log in that checkout for a completed new-feature merge or concurrent edits before restoring anything. If you made a direct edit, move it into a feature worktree with new-feature <feature-name> --no-agent, then restore only your own edit. Leave completed merges and other sessions' changes in place.",
-    "target-merge": "Direct git merge on the target branch is disabled. Open a merge or pull request, or use new-feature merge <feature-name> if local merges are allowed. Recovery remains allowed: git merge --continue, --abort, or --quit.",
+    "target-merge": "Direct git merge on the target branch is disabled. Open a merge or pull request, or use new-feature merge <feature-name> for unprotected targets. Recovery remains allowed: git merge --continue, --abort, or --quit.",
 }
 
 
