@@ -623,7 +623,7 @@ wheels = [
 
 [[package]]
 name = "new-feature"
-version = "1.4.29"
+version = "1.4.30"
 source = { editable = "." }
 dependencies = [
     { name = "beartype" },
