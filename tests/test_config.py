@@ -29,6 +29,7 @@ def test_load_project_config_defaults(tmp_path: Path):
     assert config.setup_prompt is None
     assert config.pull_before_create is False
     assert config.push is False
+    assert config.allow_local_merge is True
     assert config.auto_teardown is False
     assert config.setup == []
     assert config.pre_merge == []

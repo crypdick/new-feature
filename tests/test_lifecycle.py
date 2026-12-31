@@ -437,3 +437,33 @@ def test_integrated_branch_with_stale_upstream_is_removed(
     assert not subprocess.check_output(
         ["git", "branch", "--list", "my-feature"], cwd=tmp_path, text=True
     ).strip()
+
+
+@pytest.mark.parametrize("committed", [False, True])
+def test_protected_target_refuses_merge_and_push_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], committed: bool
+) -> None:
+    from tests.conftest import init_git_repo
+
+    init_git_repo(
+        tmp_path,
+        '[tool.new-feature]\nallow_local_merge = false\npre_merge = ["touch ran"]\n',
+    )
+    monkeypatch.chdir(tmp_path)
+    assert main(["topic", "--no-agent"]) == 0
+    worktree = tmp_path / ".worktrees" / "topic"
+    if committed:
+        subprocess.run(["git", "commit", "--allow-empty", "-m", "feature"], cwd=worktree, check=True)
+    else:
+        # The integrated branch path normally retries publication without pre-merge checks.
+        (tmp_path / ".new-feature.local.toml").write_text("allow_local_merge = true\npush = true\n")
+    head = git.resolve_revision(tmp_path, "HEAD")
+    capsys.readouterr()
+    assert main(["merge", "topic", "--no-ff"]) == 1
+    assert "open a merge or pull request" in capsys.readouterr().err
+    assert git.resolve_revision(tmp_path, "HEAD") == head
+    assert not (worktree / "ran").exists()
+    assert load_manifest(tmp_path).features["topic"].status == "active"
+
+    subprocess.run(["git", "merge", "--ff-only", "topic"], cwd=tmp_path, check=True)
+    assert main(["teardown", "topic"]) == 0
