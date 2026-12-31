@@ -144,6 +144,18 @@ APP_ENV = { value = "development" }
 ```
 
 `target_branch` is the branch features start from and merge into.
+
+For a protected target, set `allow_local_merge = false` in the shared configuration.
+Unlike `push = false`, this stops `new-feature merge` before checks, local changes
+or push retries. A local override can disable merges but can't re-enable them
+against shared policy. The default is `true`. Keep branch protection on the
+server: this setting doesn't restrict Git itself.
+
+Run project checks in the worktree, push the feature branch and open a merge
+or pull request. After the server merges it, run `git pull --ff-only` on the
+target branch, then `new-feature teardown NAME`. Keep the feature commits in
+the target history so teardown can verify ancestry.
+
 Keep personal preferences in the ignored `.new-feature.local.toml`:
 
 ```toml

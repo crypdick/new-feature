@@ -282,6 +282,12 @@ def _merge(
     ignore_dirty: bool = False,
 ) -> int:
     config = load_project_config(root)
+    if not config.allow_local_merge:
+        raise NewFeatureError(
+            "local merges disabled (allow_local_merge = false). "
+            "Push the feature branch and open a merge or pull request. "
+            "After it merges, update the target with git pull --ff-only before teardown."
+        )
     ensure_generated_paths_ignored(root)
     with lock_worktree(root, name, config) as source:
         return _merge_worktree(

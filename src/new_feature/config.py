@@ -23,6 +23,7 @@ _CONFIG_KEYS = {
     "create_prompt",
     "setup_prompt",
     "pull_before_create",
+    "allow_local_merge",
     "push",
     "auto-teardown",
     "setup",
@@ -110,6 +111,7 @@ class ProjectConfig:
     create_prompt: str | None = None
     setup_prompt: str | None = None
     pull_before_create: bool = False
+    allow_local_merge: bool = True
     push: bool = False
     auto_teardown: bool = False
     setup: list[str] = field(default_factory=list)
@@ -388,6 +390,8 @@ def _load_shared_project_config(repo_root: Path) -> tuple[RawTable, str, str]:
 def _merge_project_config_raw(shared: RawTable, local: RawTable) -> RawTable:
     """Overlay local raw settings, merging agent and environment entries by name."""
     merged = {**shared, **local}
+    if shared.get("allow_local_merge") is False:
+        merged["allow_local_merge"] = False
     for table_name in ("agents", "env"):
         shared_table = shared.get(table_name)
         local_table = local.get(table_name)
@@ -428,6 +432,7 @@ def _parse_project_config(raw: RawTable, *, config_path: str, env_table: str) ->
         create_prompt=parser.optional_string("create_prompt"),
         setup_prompt=parser.optional_string("setup_prompt"),
         pull_before_create=parser.boolean("pull_before_create", default=False),
+        allow_local_merge=parser.boolean("allow_local_merge", default=True),
         push=parser.boolean("push", default=False),
         auto_teardown=parser.boolean("auto-teardown", default=False),
         setup=parser.string_list("setup"),
